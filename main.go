@@ -10,6 +10,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"os"
+	"time"
 )
 
 var VT_UPLOAD_URL string = "https://www.virustotal.com/api/v3/files"
@@ -132,7 +133,7 @@ func vtScanByHash(hash string) (vtResp VTResponse, err error) {
 
 }
 
-func vtScanFileAnalysis(f *os.File) (vtAnalysisUrl VTResponse, err error) {
+func vtUploadFileAnalysis(f *os.File) (vtAnalysisUrl VTResponse, err error) {
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 
@@ -178,6 +179,44 @@ func vtScanFileAnalysis(f *os.File) (vtAnalysisUrl VTResponse, err error) {
 
 }
 
+func vtAnalysisReport(vtAnaysis *VTResponse) (err error) {
+	analysis_url := vtAnaysis.Data.Links.Self
+	retries := 0
+	req, _ := http.NewRequest("GET", analysis_url, nil)
+	req.Header.Add("accept", "application/json")
+	req.Header.Add("x-apikey", VT_API_TOKEN)
+
+	for retries <= 6 {
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return fmt.Errorf("Cannot connect to virustotal for analysis reports, error: %s\n", err.Error())
+		}
+		defer res.Body.Close()
+
+		if res.StatusCode == http.StatusOK {
+			body, _ := io.ReadAll(res.Body)
+			err = json.Unmarshal(body, vtAnaysis)
+			if err != nil {
+				return fmt.Errorf("Cannot parse response from VT, error: %s\n", err.Error())
+			}
+
+			fmt.Println("Status is", vtAnaysis.Data.Attributes.Status)
+			if vtAnaysis.Data.Attributes.Status != "completed" {
+				retries += 1
+				time.Sleep(15 * time.Second)
+				continue
+			}
+
+			printRes(*vtAnaysis)
+			return nil
+		} else {
+			return fmt.Errorf("Please try again later. Virus total returned: %d\n", res.StatusCode)
+		}
+
+	}
+	return fmt.Errorf("Please try again later. Virus total did not finish file scan.\n")
+}
+
 func scanFiles() (err error) {
 
 	if !TOKEN_PRESENT {
@@ -202,19 +241,22 @@ func scanFiles() (err error) {
 
 	vtHashResp, err := vtScanByHash(hash)
 
+	fmt.Println("HashResp", vtHashResp.Data.Id)
+	fmt.Println("Err is", err)
+
 	if err != nil && err.Error() != "File not known to VirusTotal\n" {
 		return err
 	}
 
-	if err.Error() == "File not known to VirusTotal\n" {
+	if err != nil {
 		fmt.Println("File not known to VirusTotal, uploading the file and getting the analysis. This might take some time....")
-		vtAnalysisUrl, err := vtScanFileAnalysis(f)
+		vtAnalysisUrl, err := vtUploadFileAnalysis(f)
 
 		if err != nil {
 			return err
 		}
 
-		printRes(vtAnalysisUrl)
+		err = vtAnalysisReport(&vtAnalysisUrl)
 		return err
 	}
 
