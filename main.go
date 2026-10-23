@@ -96,7 +96,34 @@ func getFileHash(f *os.File) (hash string, err error) {
 }
 
 func printRes(vtResp VTResponse) {
-	fmt.Println(vtResp)
+	a := vtResp.Data.Attributes
+
+	// /files/{hash} fills last_analysis_*; /analyses/{id} fills stats/results.
+	stats := a.AnalysisStats
+	if len(a.LastAnalysisResults) > 0 {
+		stats = a.LastAnalysisStats
+	}
+
+	name := a.MeaningFulName
+	if name == "" {
+		name = "(not available)"
+	}
+
+	// A file report's id is the file's sha256, so it maps to a browser-friendly page.
+	url := vtResp.Data.Links.Self
+	if vtResp.Data.Type == "file" {
+		url = "https://www.virustotal.com/gui/file/" + vtResp.Data.Id
+	}
+
+	fmt.Printf("%-12s %s\n", "Name:", name)
+	if a.Status != "" {
+		fmt.Printf("%-12s %s\n", "Status:", a.Status)
+	}
+	fmt.Printf("%-12s %d\n", "Malicious:", stats.Malicious)
+	fmt.Printf("%-12s %d\n", "Suspicious:", stats.Suspicious)
+	fmt.Printf("%-12s %d\n", "Harmless:", stats.Harmless)
+	fmt.Printf("%-12s %d\n", "Undetected:", stats.Undetected)
+	fmt.Printf("%-12s %s\n", "URL:", url)
 }
 
 func vtScanByHash(hash string) (vtResp VTResponse, err error) {
@@ -238,6 +265,8 @@ func scanFiles() (err error) {
 	if err != nil {
 		return err
 	}
+
+	fmt.Println(hash)
 
 	vtHashResp, err := vtScanByHash(hash)
 
