@@ -206,13 +206,12 @@ func scanFiles() (err error) {
 	}
 	fileToBeScanned := os.Args[1]
 
-	f, err := getFileContents(fileToBeScanned)
+	err = checkRegular(fileToBeScanned)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
 
-	hash, err := getFileHash(f)
+	hash, err := HashFile(fileToBeScanned)
 	if err != nil {
 		return err
 	}
