@@ -17,42 +17,9 @@ import (
 var VT_UPLOAD_URL string = "https://www.virustotal.com/api/v3/files"
 var VT_API_TOKEN, TOKEN_PRESENT = os.LookupEnv("VIRUS_TOTAL_API_TOKEN")
 
-type VTResponse struct {
-	Data struct {
-		Id         string `json:"id"`
-		Type       string `json:"type"`
-		Attributes struct {
-			Status              string                  `json:"status"`
-			LastAnalysisDate    int64                   `json:"last_analysis_date"`
-			MeaningFulName      string                  `json:"meaningful_name"`
-			LastAnalysisStats   Stats                   `json:"last_analysis_stats"`
-			AnalysisStats       Stats                   `json:"stats"`
-			LastAnalysisResults map[string]EngineResult `json:"last_analysis_results"`
-			AnalysisResults     map[string]EngineResult `json:"results"`
-		} `json:"attributes"`
-		Links struct {
-			Self string `json:"self"`
-		} `json:"links"`
-	} `json:"data"`
-}
-
-type Stats struct {
-	Malicious       int32 `json:"malicious"`
-	Suspicious      int32 `json:"suspicious"`
-	Undetected      int32 `json:"undetected"`
-	Harmless        int32 `json:"harmless"`
-	Timeout         int32 `json:"Timeout"`
-	Failure         int32 `json:"failure"`
-	TypeUnsupported int32 `json:"type-unsupported"`
-}
-
-type EngineResult struct {
-	Method        string  `json:"method"`
-	EngineName    string  `json:"engine_name"`
-	EngineVersion string  `json:"engine_version"`
-	EngineUpdate  string  `json:"engine_update"`
-	Category      string  `json:"category"`
-	Result        *string `json:"result"`
+type VtRes struct{
+	FR FileResponse
+	AR AnalysisResponse
 }
 
 type APIError struct {
@@ -96,83 +63,64 @@ func getFileHash(f *os.File) (hash string, err error) {
 	return hex.EncodeToString(digest), err
 }
 
-func printRes(vtResp VTResponse) {
-	a := vtResp.Data.Attributes
 
-	// /files/{hash} fills last_analysis_*; /analyses/{id} fills stats/results.
-	stats := a.AnalysisStats
-	if len(a.LastAnalysisResults) > 0 {
-		stats = a.LastAnalysisStats
+
+func printRes(vtResp VtRes) {
+	if vtResp.FR.Data.ID == "" {
+		fmt.Println(vtResp.AR)
+	}else{
+		fmt.Println(vtResp.FR)
 	}
 
-	name := a.MeaningFulName
-	if name == "" {
-		name = "(not available)"
-	}
-
-	// A file report's id is the file's sha256, so it maps to a browser-friendly page.
-	url := vtResp.Data.Links.Self
-	if vtResp.Data.Type == "file" {
-		url = "https://www.virustotal.com/gui/file/" + vtResp.Data.Id
-	}
-
-	fmt.Printf("%-12s %s\n", "Name:", name)
-	if a.Status != "" {
-		fmt.Printf("%-12s %s\n", "Status:", a.Status)
-	}
-	fmt.Printf("%-12s %d\n", "Malicious:", stats.Malicious)
-	fmt.Printf("%-12s %d\n", "Suspicious:", stats.Suspicious)
-	fmt.Printf("%-12s %d\n", "Harmless:", stats.Harmless)
-	fmt.Printf("%-12s %d\n", "Undetected:", stats.Undetected)
-	fmt.Printf("%-12s %s\n", "URL:", url)
+	
 }
 
-func vtScanByHash(hash string) (vtResp VTResponse, err error) {
+func vtScanByHash(hash string) (vtResp FileResponse, err error) {
 	req, _ := http.NewRequest("GET", VT_UPLOAD_URL+"/"+hash, nil)
 	req.Header.Add("accept", "application/json")
 	req.Header.Add("x-apikey", VT_API_TOKEN)
 
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return VTResponse{}, fmt.Errorf("Cannot connect to virustotal, error: %s\n", err)
+		return FileResponse{}, fmt.Errorf("Cannot connect to virustotal, error: %s\n", err)
 	}
 	defer res.Body.Close()
 
 	switch res.StatusCode {
 	case http.StatusOK:
-		var vtResp VTResponse
+		var vtResp FileResponse
 		body, _ := io.ReadAll(res.Body)
 		err = json.Unmarshal(body, &vtResp)
 		if err != nil {
-			return VTResponse{}, fmt.Errorf("Cannot parse response from VT, error: %s\n", err)
+			return FileResponse{}, fmt.Errorf("Cannot parse response from VT, error: %s\n", err)
 		}
 		return vtResp, err
 	case http.StatusNotFound:
-		return VTResponse{}, fmt.Errorf("File not known to VirusTotal\n")
+		return FileResponse{}, fmt.Errorf("File not known to VirusTotal\n")
 	case http.StatusUnauthorized:
-		return VTResponse{}, fmt.Errorf("Bad API key\n")
+		return FileResponse{}, fmt.Errorf("Bad API key\n")
 	case http.StatusTooManyRequests:
-		return VTResponse{}, fmt.Errorf("Rate limited, wait a minute\n")
+		return FileResponse{}, fmt.Errorf("Rate limited, wait a minute\n")
 	case http.StatusBadRequest:
-		return VTResponse{}, fmt.Errorf("Bad Request, Please check the file\n")
+		return FileResponse{}, fmt.Errorf("Bad Request, Please check the file\n")
 	default:
-		return VTResponse{}, fmt.Errorf("Unexpected Error, Please try again later. Virus total returned: %d\n", res.StatusCode)
+		return FileResponse{}, fmt.Errorf("Unexpected Error, Please try again later. Virus total returned: %d\n", res.StatusCode)
 	}
 
 }
 
-func vtUploadFileAnalysis(f *os.File) (vtAnalysisUrl VTResponse, err error) {
+func vtUploadFileAnalysis(f *os.File) (vtAnalysisUrl UploadResponse, err error) {
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 
 	filePart, err := writer.CreateFormFile("file", f.Name())
 	if err != nil {
-		return VTResponse{}, err
+		return UploadResponse{}, err
 	}
 	f.Seek(0, io.SeekStart)
 	_, err = io.Copy(filePart, f)
 	if err != nil {
-		return VTResponse{}, err
+		return UploadResponse{}, err
 	}
 	writer.Close()
 
@@ -184,17 +132,17 @@ func vtUploadFileAnalysis(f *os.File) (vtAnalysisUrl VTResponse, err error) {
 	res, err := http.DefaultClient.Do(req)
 
 	if err != nil {
-		return VTResponse{}, fmt.Errorf("Cannot connect to virustotal, error: %s\n", err)
+		return UploadResponse{}, fmt.Errorf("Cannot connect to virustotal, error: %s\n", err)
 	}
 
 	defer res.Body.Close()
 
 	if res.StatusCode == http.StatusOK {
-		var vtAnalysisUrl VTResponse
+		var vtAnalysisUrl UploadResponse
 		body, _ := io.ReadAll(res.Body)
 		err = json.Unmarshal(body, &vtAnalysisUrl)
 		if err != nil {
-			return VTResponse{}, fmt.Errorf("Cannot parse response from VT, error: %s\n", err)
+			return UploadResponse{}, fmt.Errorf("Cannot parse response from VT, error: %s\n", err)
 		}
 		return vtAnalysisUrl, err
 	}
@@ -203,16 +151,18 @@ func vtUploadFileAnalysis(f *os.File) (vtAnalysisUrl VTResponse, err error) {
 	err = json.Unmarshal(resBody, &vtAnalysisErr)
 	fmt.Println(vtAnalysisErr)
 
-	return VTResponse{}, fmt.Errorf("Error while uploading file for analysis got status code: %d\n", res.StatusCode)
+	return UploadResponse{}, fmt.Errorf("Error while uploading file for analysis got status code: %d\n", res.StatusCode)
 
 }
 
-func vtAnalysisReport(vtAnaysis *VTResponse) (err error) {
-	analysis_url := vtAnaysis.Data.Links.Self
+func vtAnalysisReport(vtUploadRes UploadResponse) (err error) {
+	analysis_url := "https://www.virustotal.com/api/v3/analyses/"+vtUploadRes.Data.ID
+	
 	retries := 0
 	req, _ := http.NewRequest("GET", analysis_url, nil)
 	req.Header.Add("accept", "application/json")
 	req.Header.Add("x-apikey", VT_API_TOKEN)
+	var vtAnaysis AnalysisResponse
 
 	for retries <= 6 {
 		res, err := http.DefaultClient.Do(req)
@@ -234,8 +184,8 @@ func vtAnalysisReport(vtAnaysis *VTResponse) (err error) {
 				time.Sleep(15 * time.Second)
 				continue
 			}
-
-			printRes(*vtAnaysis)
+			
+			printRes(VtRes{FileResponse{},vtAnaysis})
 			return nil
 		} else {
 			return fmt.Errorf("Please try again later. Virus total returned: %d\n", res.StatusCode)
@@ -271,8 +221,6 @@ func scanFiles() (err error) {
 
 	vtHashResp, err := vtScanByHash(hash)
 
-	fmt.Println("HashResp", vtHashResp.Data.Id)
-	fmt.Println("Err is", err)
 
 	if err != nil && err.Error() != "File not known to VirusTotal\n" {
 		return err
@@ -280,17 +228,17 @@ func scanFiles() (err error) {
 
 	if err != nil {
 		fmt.Println("File not known to VirusTotal, uploading the file and getting the analysis. This might take some time....")
-		vtAnalysisUrl, err := vtUploadFileAnalysis(f)
+		vtUploadThing, err := vtUploadFileAnalysis(f)
 
 		if err != nil {
 			return err
 		}
 
-		err = vtAnalysisReport(&vtAnalysisUrl)
+		err = vtAnalysisReport(vtUploadThing)
 		return err
 	}
-
-	printRes(vtHashResp)
+	
+	printRes(VtRes{vtHashResp,AnalysisResponse{}})
 
 	return err
 }
@@ -319,14 +267,16 @@ func run() int {
 
 	token := os.Getenv("VIRUS_TOTAL_API_TOKEN")
 	if token == "" {
-			fmt.Fprintln(os.Stderr, "error: VIRUS_TOTAL_API_TOKEN is not set")
+			fmt.Fprintln(os.Stderr, "error:", ErrNoToken)
 			return 57
-		}
+	}
 
-		err := scanFiles()
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "%v", err)
-			return  45
-		}
+	
+
+	err := scanFiles()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%v", err)
+		return  45
+	}
 	return  0
 }
