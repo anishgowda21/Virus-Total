@@ -1,14 +1,42 @@
 package main
 
 import (
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
 )
 
 var ErrNoToken = errors.New("VIRUS_TOTAL_API_TOKEN is not set")
 
 var errNotRegular = errors.New("not a regular file (directories are not supported)")
+
+// APIError is any non-200 answer from VirusTotal.
+type APIError struct {
+	Status  int
+	Code    string // e.g. "NotFoundError"
+	Message string
+}
+
+func (e *APIError) Error() string {
+	msg := fmt.Sprintf("VirusTotal returned HTTP %d", e.Status)
+	if e.Code != "" {
+		msg += " (" + e.Code + ")"
+	}
+	if e.Message != "" {
+		msg += ": " + e.Message
+	}
+	switch e.Status {
+	case http.StatusUnauthorized:
+		msg += " - check VIRUS_TOTAL_API_TOKEN"
+	case http.StatusTooManyRequests:
+		msg += " - rate limit hit, wait a minute or raise -interval"
+	}
+	return msg
+}
+
+
 
 // Error with local files
 type FileError struct {
@@ -28,4 +56,20 @@ func newFileError(path, op string, err error) *FileError {
 		err = pe.Err 
 	}
 	return &FileError{Path: path, Op: op, Err: err}
+}
+
+func newAPIError(status int, body []byte) *APIError {
+	e := &APIError{Status: status}
+	var payload struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	// Body may not be JSON (proxy page, etc.); then Code/Message stay empty.
+	if json.Unmarshal(body, &payload) == nil {
+		e.Code = payload.Error.Code
+		e.Message = payload.Error.Message
+	}
+	return e
 }

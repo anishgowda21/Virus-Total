@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/v2"
@@ -11,6 +12,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"os"
+	"os/signal"
 	"time"
 )
 
@@ -22,12 +24,6 @@ type VtRes struct{
 	AR AnalysisResponse
 }
 
-type APIError struct {
-	Error struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
-	} `json:"error"`
-}
 
 func getFileContents(fileName string) (f *os.File, err error) {
 	fileInfo, err := os.Stat(fileName)
@@ -248,8 +244,8 @@ func main() {
 
 
 func run() int {
-	_ = flag.Bool("upload",false, "upload files VirusTotal does not know yet (they become visible to other VirusTotal users)")
-	_ = flag.Duration("interval",15*time.Second, "minimum time between API requests (free tier allows about 4 per minute)")
+	upload := flag.Bool("upload",false, "upload files VirusTotal does not know yet (they become visible to other VirusTotal users)")
+	interval := flag.Duration("interval",15*time.Second, "minimum time between API requests (free tier allows about 4 per minute)")
 
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "Usage: virus_total [flags] <file> [file...]")
@@ -266,16 +262,21 @@ func run() int {
 
 	token := os.Getenv("VIRUS_TOTAL_API_TOKEN")
 	if token == "" {
-			fmt.Fprintln(os.Stderr, "error:", ErrNoToken)
-			return 57
+		fmt.Fprintln(os.Stderr, "error:", ErrNoToken)
+		return 57
 	}
 
-	
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
 
-	err := scanFiles()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "%v", err)
-		return  45
+	client:= NewClient(token,*interval)
+	failed, detected := false, false
+
+	for i, path := range paths {
+		if i>0{
+			fmt.Println()
+		}
+
+		_,_= scanFile(ctx,client,path,*upload)
 	}
-	return  0
 }
