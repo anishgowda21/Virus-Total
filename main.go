@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/v2"
+	"flag"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -295,9 +296,37 @@ func scanFiles() (err error) {
 }
 
 func main() {
-	err := scanFiles()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "%v", err)
-		os.Exit(23)
+	run()
+}
+
+
+func run() int {
+	_ = flag.Bool("upload",false, "upload files VirusTotal does not know yet (they become visible to other VirusTotal users)")
+	_ = flag.Duration("interval",15*time.Second, "minimum time between API requests (free tier allows about 4 per minute)")
+
+	flag.Usage = func() {
+		fmt.Fprintln(os.Stderr, "Usage: virus_total [flags] <file> [file...]")
+		flag.PrintDefaults()
 	}
+
+	flag.Parse()
+
+	paths := flag.Args()
+	if len(paths) == 0 {
+		flag.Usage()
+		return  23
+	}
+
+	token := os.Getenv("VIRUS_TOTAL_API_TOKEN")
+	if token == "" {
+			fmt.Fprintln(os.Stderr, "error: VIRUS_TOTAL_API_TOKEN is not set")
+			return 57
+		}
+
+		err := scanFiles()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "%v", err)
+			return  45
+		}
+	return  0
 }
