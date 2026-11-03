@@ -19,7 +19,6 @@ type EngineResult struct {
 	Result        *string `json:"result"` // null when nothing was found
 }
 
-
 // FileResponse is GET /files/{sha256}.
 type FileResponse struct {
 	Data struct {

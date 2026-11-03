@@ -3,9 +3,12 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"os"
 )
+
+var errNotRegular = errors.New("not a regular file (directories are not supported)")
 
 // checkRegular fails early for missing files, directories and special files.
 func checkRegular(path string) error {
@@ -19,8 +22,8 @@ func checkRegular(path string) error {
 	return nil
 }
 
-// Hashes a file and return the Hex digit
-func HashFile(path string) (string,error){
+// HashFile streams the file through SHA-256 and returns the hex digest.
+func HashFile(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", newFileError(path, "open", err)
@@ -28,9 +31,8 @@ func HashFile(path string) (string,error){
 	defer f.Close()
 
 	h := sha256.New()
-	if _,err := io.Copy(h,f); err != nil {
+	if _, err := io.Copy(h, f); err != nil {
 		return "", newFileError(path, "hash", err)
 	}
-
-	return hex.EncodeToString(h.Sum(nil)),nil
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
