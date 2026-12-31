@@ -54,3 +54,8 @@ type UploadResponse struct {
 		Type string `json:"type"`
 	} `json:"data"`
 }
+
+// UploadResponse is GET /files/upload_url: get the url for large file uploads
+type UploadUrlResponse struct {
+	Data string `json:"data"`
+}

@@ -34,3 +34,4 @@ go.work.sum
 # .vscode/
 virus_total
 .DS_Store
+vt-test

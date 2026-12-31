@@ -15,10 +15,11 @@ import (
 )
 
 const (
-	apiBase       = "https://www.virustotal.com/api/v3"
-	MaxUploadSize = 32_000_000 // bytes
-	pollEvery     = 15 * time.Second
-	maxWait       = 5 * time.Minute
+	apiBase           = "https://www.virustotal.com/api/v3"
+	DirectUploadLimit = 32_000_000 // bytes
+	MaxUploadSize     = 650_000_000
+	pollEvery         = 15 * time.Second
+	maxWait           = 5 * time.Minute
 )
 
 type Client struct {
@@ -33,7 +34,7 @@ func NewClient(apiKey string, minInterval time.Duration) *Client {
 	return &Client{
 		apiKey:      apiKey,
 		baseURL:     apiBase,
-		http:        &http.Client{Timeout: 2 * time.Minute},
+		http:        &http.Client{},
 		minInterval: minInterval,
 	}
 }
@@ -64,6 +65,14 @@ func (c *Client) throttle(ctx context.Context) error {
 
 // do sends the request. Non-200 answers become *APIError; 200 bodies are decoded into out.
 func (c *Client) do(ctx context.Context, req *http.Request, out any) error {
+
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 2*time.Minute)
+		req = req.WithContext(ctx)
+		defer cancel()
+	}
+
 	if err := c.throttle(ctx); err != nil {
 		return err
 	}
@@ -102,6 +111,22 @@ func (c *Client) FileReport(ctx context.Context, sha256 string) (*FileResponse, 
 	return &out, nil
 }
 
+// Get the upload URL for large files
+func (c *Client) largeUploadURL(ctx context.Context) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/files/upload_url", nil)
+
+	if err != nil {
+		return "", err
+	}
+	var out UploadUrlResponse
+
+	if err := c.do(ctx, req, &out); err != nil {
+		return "", err
+	}
+
+	return out.Data, nil
+}
+
 // Upload submits the file and returns the analysis id.
 func (c *Client) Upload(ctx context.Context, path string) (string, error) {
 	f, err := os.Open(path)
@@ -114,9 +139,27 @@ func (c *Client) Upload(ctx context.Context, path string) (string, error) {
 	if err != nil {
 		return "", newFileError(path, "stat", err)
 	}
+
 	if info.Size() > MaxUploadSize {
 		return "", &FileTooLargeError{Path: path, Size: info.Size(), Max: MaxUploadSize}
 	}
+
+	uploadUrl := c.baseURL + "/files"
+
+	if info.Size() > DirectUploadLimit {
+		uploadUrl, err = c.largeUploadURL(ctx)
+		if err != nil {
+			return "", err
+		}
+	}
+
+	return c.postFile(ctx, uploadUrl, path, f, 5*time.Minute)
+}
+
+// Common function to post the file
+func (c *Client) postFile(ctx context.Context, url, path string, f *os.File, timeout time.Duration) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 
 	var buf bytes.Buffer
 	w := multipart.NewWriter(&buf)
@@ -132,7 +175,7 @@ func (c *Client) Upload(ctx context.Context, path string) (string, error) {
 		return "", err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/files", &buf)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, &buf)
 	if err != nil {
 		return "", err
 	}
