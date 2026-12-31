@@ -32,6 +32,6 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
-virus_total
+Virus-Total
 .DS_Store
 vt-test
